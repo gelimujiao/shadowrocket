@@ -1,170 +1,259 @@
 package com.shadowrocket.android.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material3.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.shadowrocket.android.core.model.AppSettings
 import com.shadowrocket.android.core.model.ProxyNode
 import com.shadowrocket.android.core.model.RoutingMode
 import com.shadowrocket.android.core.vpn.ConnectionStatus
-import com.shadowrocket.android.core.vpn.TrafficStats
-import com.shadowrocket.android.ui.components.NodeCard
-import com.shadowrocket.android.ui.components.RoutingModeSelector
-import com.shadowrocket.android.ui.components.TrafficStatsCard
-import com.shadowrocket.android.ui.theme.ShadowrocketGreen
+import com.shadowrocket.android.ui.components.*
+import com.shadowrocket.android.ui.theme.LocalShadowrocketColors
+import com.shadowrocket.android.ui.theme.ShadowrocketIcons
 
+/**
+ * Exact 1:1 port of iOS DLWHomeViewController.
+ */
 @Composable
 fun HomeScreen(
     connectionStatus: ConnectionStatus,
-    trafficStats: TrafficStats,
     selectedNode: ProxyNode?,
     nodes: List<ProxyNode>,
     routingMode: RoutingMode,
-    onToggleVpn: () -> Unit,
+    settings: AppSettings,
+    isTestingPing: Boolean,
+    onToggleVpn: (Boolean) -> Unit,
+    onOpenRouting: () -> Unit,
+    onRunConnectivityTest: () -> Unit,
+    onOpenTestMethod: () -> Unit,
     onSelectNode: (ProxyNode) -> Unit,
-    onSelectMode: (RoutingMode) -> Unit,
-    onTestAllPing: () -> Unit,
+    onEditNode: (ProxyNode) -> Unit,
+    onAddNode: () -> Unit,
+    onQrImport: () -> Unit,
+    onPasteFromClipboard: () -> Unit,
+    onRefreshSubscriptions: () -> Unit,
+    onSortNodes: () -> Unit,
+    onOpenProxyGroups: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(
+    val colors = LocalShadowrocketColors.current
+    val isVpnOn = connectionStatus == ConnectionStatus.CONNECTED || connectionStatus == ConnectionStatus.CONNECTING
+
+    // Separate local servers vs subscription groups
+    val localNodes = remember(nodes) { nodes.filter { it.subscriptionUrl.isNullOrBlank() } }
+    val subGroups = remember(nodes) {
+        nodes.filter { !it.subscriptionUrl.isNullOrBlank() }.groupBy { it.group }
+    }
+    val expandedSubs = remember { mutableStateMapOf<String, Boolean>() }
+
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp)
+            .background(colors.tableBackground)
     ) {
-        // Master VPN Toggle Card
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = when (connectionStatus) {
-                        ConnectionStatus.CONNECTED -> ShadowrocketGreen.copy(alpha = 0.12f)
-                        ConnectionStatus.CONNECTING -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                        else -> MaterialTheme.colorScheme.surface
-                    }
+        // Exact DLWHomeViewController Navigation Bar: Left QR (\uE902), Center "Shadowrocket" (18sp bold), Right "+" (\uE95B)
+        IosNavigationBar(
+            title = "Shadowrocket",
+            leftContent = {
+                IosNavIconButton(
+                    glyph = ShadowrocketIcons.QR_SCAN,
+                    contentDescription = "扫描二维码",
+                    onClick = onQrImport,
+                    size = 24.sp
                 )
-            ) {
-                Row(
+            },
+            rightContent = {
+                IosNavIconButton(
+                    glyph = ShadowrocketIcons.ADD,
+                    contentDescription = "添加节点",
+                    onClick = onAddNode,
+                    size = 24.sp
+                )
+            }
+        )
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 28.dp)
+        ) {
+            // Section 0: Status Switch, Global Routing, Connectivity Test (exact order from DLWHomeViewController.setupTableViewManager)
+            item(key = "home_control_section") {
+                IosGroupedSection(topSpacing = 14.dp) {
+                    // Row 1: Not Connected / Connected + UISwitch (\uE960)
+                    val statusLabel = when (connectionStatus) {
+                        ConnectionStatus.CONNECTED -> "已连接"
+                        ConnectionStatus.CONNECTING -> "连接中..."
+                        ConnectionStatus.STOPPING -> "断开..."
+                        ConnectionStatus.DISCONNECTED -> "未连接"
+                    }
+                    IosTableRow(
+                        title = statusLabel,
+                        iconGlyph = ShadowrocketIcons.VPN_ROCKET,
+                        onClick = { onToggleVpn(!isVpnOn) },
+                        trailingContent = {
+                            IosSwitch(
+                                checked = isVpnOn,
+                                onCheckedChange = onToggleVpn
+                            )
+                        }
+                    )
+                    IosDivider(startIndent = 56.dp)
+
+                    // Row 2: Global Routing (\uE92E)
+                    IosTableRow(
+                        title = "全局路由",
+                        iconGlyph = ShadowrocketIcons.GLOBAL_ROUTING,
+                        detailText = routingMode.title,
+                        showChevron = true,
+                        onClick = onOpenRouting
+                    )
+                    IosDivider(startIndent = 56.dp)
+
+                    // Row 3: Connectivity Test (\uE926) + detail ("CONNECT"/"PING") + info (i)
+                    IosTableRow(
+                        title = "连通性测试",
+                        iconGlyph = ShadowrocketIcons.CONNECTIVITY_TEST,
+                        detailText = if (isTestingPing) null else settings.testMethod.label,
+                        showInfoButton = true,
+                        onClick = onRunConnectivityTest,
+                        onInfoClick = onOpenTestMethod,
+                        trailingContent = if (isTestingPing) {
+                            {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.textDetail
+                                )
+                            }
+                        } else null
+                    )
+                }
+            }
+
+            // Section 1: Local Servers with DLWSortHeaderFooterView icons (Group \uE985, Paste \uE983, Reload \uE982, Sort \uE929)
+            if (localNodes.isNotEmpty()) {
+                item(key = "local_servers_section") {
+                    IosGroupedSection(
+                        headerTitle = "本地节点",
+                        headerContent = {
+                            HeaderIconButton(
+                                glyph = ShadowrocketIcons.PROXY_GROUP,
+                                onClick = onOpenProxyGroups
+                            )
+                            if (!settings.pasteboardPermission) {
+                                HeaderIconButton(
+                                    glyph = ShadowrocketIcons.PASTE,
+                                    onClick = onPasteFromClipboard
+                                )
+                            }
+                            HeaderIconButton(
+                                glyph = ShadowrocketIcons.UPDATE_RELOAD,
+                                onClick = onRefreshSubscriptions
+                            )
+                            HeaderIconButton(
+                                glyph = ShadowrocketIcons.SORT,
+                                onClick = onSortNodes
+                            )
+                        }
+                    ) {
+                        localNodes.forEachIndexed { index, node ->
+                            ServerTableRow(
+                                node = node,
+                                isSelected = selectedNode?.id == node.id,
+                                onSelect = { onSelectNode(node) },
+                                onInfoClick = { onEditNode(node) }
+                            )
+                            if (index < localNodes.lastIndex) {
+                                IosDivider(startIndent = 58.dp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Collapsible Subscription Sections
+            subGroups.forEach { (groupName, groupNodes) ->
+                item(key = "sub_$groupName") {
+                    val isExpanded = expandedSubs[groupName] ?: true
+                    IosGroupedSection(headerTitle = groupName) {
+                        SubscriptionFolderRow(
+                            title = groupName,
+                            nodeCount = groupNodes.size,
+                            expanded = isExpanded,
+                            onToggleExpand = { expandedSubs[groupName] = !isExpanded },
+                            onUpdateClick = onRefreshSubscriptions
+                        )
+                        if (isExpanded) {
+                            groupNodes.forEach { node ->
+                                IosDivider(startIndent = 58.dp)
+                                ServerTableRow(
+                                    node = node,
+                                    isSelected = selectedNode?.id == node.id,
+                                    onSelect = { onSelectNode(node) },
+                                    onInfoClick = { onEditNode(node) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Section: Add Server button (exact DLWHomeViewController.setupAddServerButton)
+            item(key = "add_server_section") {
+                IosGroupedSection(topSpacing = 18.dp) {
+                    IosTableRow(
+                        title = "添加节点",
+                        showChevron = true,
+                        onClick = onAddNode
+                    )
+                }
+            }
+
+            // Exact DLWTableFooterView text from Shadowrocket 2.2.92
+            item(key = "home_footer") {
+                Text(
+                    text = "点击订阅可以折叠和展开子节点。\n圆点代表默认节点。",
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    color = colors.headerFooterText,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text(
-                            text = when (connectionStatus) {
-                                ConnectionStatus.CONNECTED -> "已连接"
-                                ConnectionStatus.CONNECTING -> "正在连接..."
-                                ConnectionStatus.STOPPING -> "正在断开..."
-                                ConnectionStatus.DISCONNECTED -> "未连接"
-                            },
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = when (connectionStatus) {
-                                ConnectionStatus.CONNECTED -> ShadowrocketGreen
-                                ConnectionStatus.CONNECTING -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onSurface
-                            }
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = selectedNode?.let { "${it.name} (${it.protocol.displayName})" } ?: "未选择节点",
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                    }
-
-                    FilledIconButton(
-                        onClick = onToggleVpn,
-                        modifier = Modifier.size(54.dp),
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = when (connectionStatus) {
-                                ConnectionStatus.CONNECTED -> ShadowrocketGreen
-                                ConnectionStatus.CONNECTING -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)
-                            },
-                            contentColor = if (connectionStatus == ConnectionStatus.DISCONNECTED) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else Color.White
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PowerSettingsNew,
-                            contentDescription = "Toggle VPN",
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Live Traffic speedometer
-        if (connectionStatus == ConnectionStatus.CONNECTED) {
-            item {
-                TrafficStatsCard(stats = trafficStats)
-            }
-        }
-
-        // Global Routing Mode Selector
-        item {
-            RoutingModeSelector(
-                selectedMode = routingMode,
-                onModeSelect = onSelectMode
-            )
-        }
-
-        // Node list header with "Test Ping All"
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "服务器节点 (${nodes.size})",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        .padding(top = 20.dp, bottom = 12.dp, start = 24.dp, end = 24.dp)
                 )
-
-                TextButton(
-                    onClick = onTestAllPing,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Speed,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("一键测速", fontSize = 13.sp)
-                }
             }
         }
+    }
+}
 
-        // List of proxy nodes
-        items(nodes, key = { it.id }) { node ->
-            NodeCard(
-                node = node,
-                isSelected = selectedNode?.id == node.id,
-                onSelect = { onSelectNode(node) }
-            )
-        }
+@Composable
+private fun HeaderIconButton(
+    glyph: String,
+    onClick: () -> Unit
+) {
+    val colors = LocalShadowrocketColors.current
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        ShadowrocketIcon(
+            glyph = glyph,
+            size = 19.sp,
+            tint = colors.headerButton
+        )
     }
 }

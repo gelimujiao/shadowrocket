@@ -1,113 +1,133 @@
 package com.shadowrocket.android.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shadowrocket.android.core.model.AppInfo
+import com.shadowrocket.android.ui.components.*
+import com.shadowrocket.android.ui.theme.LocalShadowrocketColors
 
+/**
+ * Android-exclusive Per-App Proxy screen styled 100% identically to iOS Shadowrocket InsetGrouped tables.
+ */
 @Composable
 fun PerAppProxyScreen(
     appList: List<AppInfo>,
     onToggleAppProxy: (String, Boolean) -> Unit,
     onSelectAll: (Boolean) -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalShadowrocketColors.current
     var searchQuery by remember { mutableStateOf("") }
-    val filteredApps = remember(searchQuery, appList) {
-        if (searchQuery.isEmpty()) appList
-        else appList.filter {
-            it.appName.contains(searchQuery, ignoreCase = true) ||
-            it.packageName.contains(searchQuery, ignoreCase = true)
+    var showSystemApps by remember { mutableStateOf(false) }
+
+    val filteredApps = remember(searchQuery, showSystemApps, appList) {
+        appList.filter { app ->
+            (showSystemApps || !app.isSystemApp) &&
+                (searchQuery.isBlank() ||
+                    app.appName.contains(searchQuery, ignoreCase = true) ||
+                    app.packageName.contains(searchQuery, ignoreCase = true))
         }
     }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(16.dp)
+            .background(colors.tableBackground)
     ) {
-        Text(
-            text = "分应用代理",
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold
+        IosNavigationBar(
+            title = "分应用代理",
+            onBackClick = onBack,
+            rightContent = {
+                val allEnabled = filteredApps.isNotEmpty() && filteredApps.all { it.isProxyAllowed }
+                IosNavTextButton(
+                    text = if (allEnabled) "全直连" else "全代理",
+                    onClick = { onSelectAll(!allEnabled) }
+                )
+            }
         )
 
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Text(
-            text = "（Android 特色功能）自由选择需要通过代理的 App，关闭则直连",
-            fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-        )
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Search Bar
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("搜索已安装的应用...") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp)
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
+        // iOS-style rounded search field
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (colors.isDark) colors.cellBackground else colors.separator.copy(alpha = 0.45f))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = { onSelectAll(true) }) { Text("全选代理") }
-            TextButton(onClick = { onSelectAll(false) }) { Text("全选直连") }
+            Icon(Icons.Default.Search, contentDescription = null, tint = colors.textDetail, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                if (searchQuery.isEmpty()) {
+                    Text("搜索应用名称或包名...", color = colors.textDetail, fontSize = 15.sp)
+                }
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.sp),
+                    cursorBrush = SolidColor(colors.iconTint),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(bottom = 28.dp)
         ) {
-            items(filteredApps, key = { it.packageName }) { app ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = app.appName,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 15.sp
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = app.packageName,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+            item {
+                IosGroupedSection(topSpacing = 4.dp) {
+                    IosTableRow(
+                        title = "显示系统应用",
+                        trailingContent = {
+                            IosSwitch(checked = showSystemApps, onCheckedChange = { showSystemApps = it })
+                        }
+                    )
+                }
+            }
+
+            item {
+                Text(
+                    text = "应用列表 (${filteredApps.size})",
+                    fontSize = 13.sp,
+                    color = colors.headerFooterText,
+                    modifier = Modifier.padding(start = 32.dp, top = 16.dp, bottom = 6.dp)
+                )
+            }
+
+            itemsIndexed(filteredApps, key = { _, app -> app.packageName }) { idx, app ->
+                Column(modifier = Modifier.background(colors.cellBackground)) {
+                    IosTableRow(
+                        title = app.appName,
+                        subtitleText = app.packageName,
+                        trailingContent = {
+                            IosSwitch(
+                                checked = app.isProxyAllowed,
+                                onCheckedChange = { onToggleAppProxy(app.packageName, it) }
                             )
                         }
-
-                        Switch(
-                            checked = app.isProxyAllowed,
-                            onCheckedChange = { onToggleAppProxy(app.packageName, it) }
-                        )
+                    )
+                    if (idx < filteredApps.lastIndex) {
+                        IosDivider(16.dp)
                     }
                 }
             }

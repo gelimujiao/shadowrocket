@@ -7,133 +7,153 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shadowrocket.android.core.model.ProxyNode
+import com.shadowrocket.android.core.model.RoutingMode
 import com.shadowrocket.android.core.vpn.ConnectionStatus
-import com.shadowrocket.android.ui.theme.ShadowrocketGreen
+import com.shadowrocket.android.ui.components.FlagKitImage
+import com.shadowrocket.android.ui.components.IosSwitch
+import com.shadowrocket.android.ui.components.ShadowrocketIcon
+import com.shadowrocket.android.ui.theme.*
 
 /**
- * Dedicated 10-foot UI optimized for Android TV and Set-top Boxes.
- * Full D-Pad remote control focus support.
+ * 10-foot Android TV interface matching Shadowrocket iOS/tvOS Dark Mode aesthetic:
+ * #000000 backdrop, #1A1A1A cells, #2473BD Shadowrocket blue, #FF9400 orange selection dot,
+ * Shadowrocket.ttf icons, FlagKit flags, and full D-Pad focus highlights.
  */
 @Composable
 fun TvHomeScreen(
     connectionStatus: ConnectionStatus,
     selectedNode: ProxyNode?,
     nodes: List<ProxyNode>,
-    onToggleVpn: () -> Unit,
+    routingMode: RoutingMode,
+    isTestingPing: Boolean,
+    onToggleVpn: (Boolean) -> Unit,
     onSelectNode: (ProxyNode) -> Unit,
+    onCycleRoutingMode: () -> Unit,
+    onRunConnectivityTest: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isVpnOn = connectionStatus == ConnectionStatus.CONNECTED || connectionStatus == ConnectionStatus.CONNECTING
+
     Row(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0F0F12))
+            .background(Color.Black)
             .padding(32.dp)
     ) {
-        // Left Column: Big Master Switch & Status (Remote focused)
+        // Left Column: Brand Header + Exact Control Rows (D-Pad Focusable)
         Column(
             modifier = Modifier
-                .weight(0.4f)
+                .weight(0.38f)
                 .fillMaxHeight(),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "Shadowrocket TV",
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            var buttonFocused by remember { mutableStateOf(false) }
-
-            Button(
-                onClick = onToggleVpn,
-                modifier = Modifier
-                    .size(140.dp)
-                    .onFocusChanged { buttonFocused = it.isFocused }
-                    .border(
-                        BorderStroke(
-                            if (buttonFocused) 4.dp else 0.dp,
-                            if (buttonFocused) Color.White else Color.Transparent
-                        ),
-                        RoundedCornerShape(70.dp)
-                    ),
-                shape = RoundedCornerShape(70.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = when (connectionStatus) {
-                        ConnectionStatus.CONNECTED -> ShadowrocketGreen
-                        ConnectionStatus.CONNECTING -> MaterialTheme.colorScheme.primary
-                        else -> Color(0xFF2C2C2E)
-                    }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ShadowrocketIcon(
+                    glyph = ShadowrocketIcons.TAB_HOME,
+                    size = 32.sp,
+                    tint = ShadowrocketPrimaryBlue
                 )
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PowerSettingsNew,
-                    contentDescription = null,
-                    modifier = Modifier.size(54.dp),
-                    tint = Color.White
-                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = "Shadowrocket",
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Android TV · v2.2.92",
+                        fontSize = 12.sp,
+                        color = Color(0xFF808080)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
-            Text(
-                text = when (connectionStatus) {
+            // Row 1: Connection Status + iOS Switch
+            TvControlCard(
+                iconGlyph = ShadowrocketIcons.VPN_ROCKET,
+                title = when (connectionStatus) {
                     ConnectionStatus.CONNECTED -> "已连接"
-                    ConnectionStatus.CONNECTING -> "正在连接..."
-                    else -> "未连接 (按 OK 开启)"
+                    ConnectionStatus.CONNECTING -> "连接中..."
+                    ConnectionStatus.STOPPING -> "断开..."
+                    ConnectionStatus.DISCONNECTED -> "未连接"
                 },
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = when (connectionStatus) {
-                    ConnectionStatus.CONNECTED -> ShadowrocketGreen
-                    ConnectionStatus.CONNECTING -> MaterialTheme.colorScheme.primary
-                    else -> Color.Gray
+                subtitle = selectedNode?.name ?: "未选择节点",
+                onClick = { onToggleVpn(!isVpnOn) },
+                trailing = {
+                    IosSwitch(checked = isVpnOn, onCheckedChange = onToggleVpn)
                 }
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            // Row 2: Global Routing
+            TvControlCard(
+                iconGlyph = ShadowrocketIcons.GLOBAL_ROUTING,
+                title = "全局路由",
+                subtitle = routingMode.subtitle,
+                onClick = onCycleRoutingMode,
+                trailing = {
+                    Text(
+                        text = routingMode.title,
+                        fontSize = 15.sp,
+                        color = ShadowrocketPrimaryBlue,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            )
 
-            Text(
-                text = selectedNode?.name ?: "未选节点",
-                fontSize = 15.sp,
-                color = Color.LightGray
+            // Row 3: Connectivity Test
+            TvControlCard(
+                iconGlyph = ShadowrocketIcons.CONNECTIVITY_TEST,
+                title = "连通性测试",
+                subtitle = if (isTestingPing) "正在检测所有节点延迟..." else "按确认键开始测速",
+                onClick = onRunConnectivityTest,
+                trailing = {
+                    if (isTestingPing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = ShadowrocketPrimaryBlue
+                        )
+                    } else {
+                        Text("CONNECT", fontSize = 13.sp, color = Color(0xFFCCCCCC))
+                    }
+                }
             )
         }
 
-        Spacer(modifier = Modifier.width(32.dp))
+        Spacer(modifier = Modifier.width(28.dp))
 
-        // Right Column: Server Node List (D-Pad Navigable)
+        // Right Column: Local Nodes (FlagKit + Orange Dot + Ping Green/Red)
         Column(
             modifier = Modifier
-                .weight(0.6f)
+                .weight(0.62f)
                 .fillMaxHeight()
         ) {
             Text(
-                text = "选择服务器节点 (${nodes.size})",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                modifier = Modifier.padding(bottom = 16.dp)
+                text = "本地节点 (${nodes.size})",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFF808080),
+                modifier = Modifier.padding(start = 8.dp, bottom = 12.dp)
             )
 
             LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(nodes, key = { it.id }) { node ->
                     var isFocused by remember { mutableStateOf(false) }
@@ -147,53 +167,110 @@ fun TvHomeScreen(
                             .onFocusChanged { isFocused = it.isFocused }
                             .border(
                                 BorderStroke(
-                                    if (isFocused) 3.dp else 0.dp,
-                                    if (isFocused) Color.White else Color.Transparent
+                                    if (isFocused) 2.5.dp else 0.dp,
+                                    if (isFocused) ShadowrocketPrimaryBlue else Color.Transparent
                                 ),
-                                RoundedCornerShape(12.dp)
+                                RoundedCornerShape(10.dp)
                             ),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = when {
-                                isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                                isFocused -> Color(0xFF3A3A3C)
-                                else -> Color(0xFF1C1C1E)
-                            }
+                            containerColor = if (isFocused) Color(0xFF28282C) else Color(0xFF1A1A1A)
                         )
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Box(modifier = Modifier.width(16.dp), contentAlignment = Alignment.Center) {
+                                if (isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(ShadowrocketOrangeDot)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            FlagKitImage(flagCode = node.flagCode)
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = node.name,
                                     fontSize = 17.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
+                                    color = Color.White,
+                                    maxLines = 1
                                 )
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "${node.protocol.displayName} • ${node.server}:${node.port}",
-                                    fontSize = 12.sp,
-                                    color = Color.Gray
+                                    text = node.detailTypeText(),
+                                    fontSize = 11.sp,
+                                    color = Color(0xFFCCCCCC)
                                 )
                             }
-
-                            if (isSelected) {
+                            val pingText = when {
+                                node.pingMs >= 0L -> "${node.pingMs}ms"
+                                node.pingMs == -2L -> "超时"
+                                else -> ""
+                            }
+                            if (pingText.isNotEmpty()) {
                                 Text(
-                                    text = "当前使用",
+                                    text = pingText,
                                     fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = if (node.pingMs >= 0L) ShadowrocketPingGreen else ShadowrocketPingRed
                                 )
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TvControlCard(
+    iconGlyph: String,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    trailing: @Composable () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusable()
+            .onFocusChanged { isFocused = it.isFocused }
+            .border(
+                BorderStroke(
+                    if (isFocused) 2.5.dp else 0.dp,
+                    if (isFocused) ShadowrocketPrimaryBlue else Color.Transparent
+                ),
+                RoundedCornerShape(10.dp)
+            ),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isFocused) Color(0xFF28282C) else Color(0xFF1A1A1A)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ShadowrocketIcon(glyph = iconGlyph, size = 24.sp, tint = ShadowrocketPrimaryBlue)
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Color.White)
+                Text(text = subtitle, fontSize = 11.sp, color = Color(0xFF999999), maxLines = 1)
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            trailing()
         }
     }
 }

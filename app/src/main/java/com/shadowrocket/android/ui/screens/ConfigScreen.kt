@@ -1,169 +1,124 @@
 package com.shadowrocket.android.ui.screens
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.shadowrocket.android.core.model.ShadowrocketConfig
+import com.shadowrocket.android.core.model.ConfigFileMeta
+import com.shadowrocket.android.ui.components.*
+import com.shadowrocket.android.ui.theme.LocalShadowrocketColors
+import com.shadowrocket.android.ui.theme.ShadowrocketIcons
 
+/**
+ * Exact 1:1 port of iOS DLWConfigsViewController ("配置" tab).
+ */
 @Composable
 fun ConfigScreen(
-    currentConfig: ShadowrocketConfig,
-    onEditRules: () -> Unit,
+    configFiles: List<ConfigFileMeta>,
+    onRestoreDefault: () -> Unit,
+    onImportConfig: () -> Unit,
+    onOpenWifiUpload: () -> Unit,
+    onOpenModules: () -> Unit,
+    onOpenTestRule: () -> Unit,
+    onSelectConfigFile: (ConfigFileMeta) -> Unit,
+    onInspectConfigFile: (ConfigFileMeta) -> Unit,
+    onAddConfigUrl: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(
+    val colors = LocalShadowrocketColors.current
+
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .background(colors.tableBackground)
     ) {
-        item {
-            Text(
-                text = "分流配置",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
+        // Exact DLWConfigsViewController NavBar: Left QR (\uE902), Center "配置", Right "+" (\uE95B)
+        IosNavigationBar(
+            title = "配置",
+            leftContent = {
+                IosNavIconButton(
+                    glyph = ShadowrocketIcons.QR_SCAN,
+                    contentDescription = "扫描二维码",
+                    onClick = onImportConfig,
+                    size = 24.sp
+                )
+            },
+            rightContent = {
+                IosNavIconButton(
+                    glyph = ShadowrocketIcons.ADD,
+                    contentDescription = "添加配置",
+                    onClick = onAddConfigUrl,
+                    size = 24.sp
+                )
+            }
+        )
 
-        // Active config file card
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Description,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(32.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 28.dp)
+        ) {
+            // Section 0: 5 exact action rows from DLWConfigsViewController.setupTableViewManager
+            item(key = "config_actions") {
+                IosGroupedSection(topSpacing = 14.dp) {
+                    IosTableRow(
+                        title = "恢复默认配置",
+                        iconGlyph = ShadowrocketIcons.RESTORE_CONFIG,
+                        onClick = onRestoreDefault
                     )
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = currentConfig.fileName,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "规则条数: ${currentConfig.rules.size} 条 | Hosts: ${currentConfig.hosts.size} 条",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                    }
-                    Text(
-                        text = "使用中",
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
+                    IosDivider(startIndent = 56.dp)
+                    IosTableRow(
+                        title = "导入...",
+                        iconGlyph = ShadowrocketIcons.IMPORT_CLOUD,
+                        showChevron = true,
+                        onClick = onImportConfig
+                    )
+                    IosDivider(startIndent = 56.dp)
+                    IosTableRow(
+                        title = "Wi-Fi 上传",
+                        iconGlyph = ShadowrocketIcons.WIFI_UPLOAD,
+                        showChevron = true,
+                        onClick = onOpenWifiUpload
+                    )
+                    IosDivider(startIndent = 56.dp)
+                    IosTableRow(
+                        title = "模块",
+                        iconGlyph = ShadowrocketIcons.MODULES,
+                        showChevron = true,
+                        onClick = onOpenModules
+                    )
+                    IosDivider(startIndent = 56.dp)
+                    IosTableRow(
+                        title = "测试规则",
+                        iconGlyph = ShadowrocketIcons.TEST_RULE,
+                        showChevron = true,
+                        onClick = onOpenTestRule
                     )
                 }
             }
-        }
 
-        // Rule breakdown summary
-        item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onEditRules() },
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            // Section 1: Local Files ("本地文件") with exact footer
+            item(key = "local_files_section") {
+                IosGroupedSection(
+                    headerTitle = "本地文件",
+                    footerTitle = "圆点代表默认配置， 复选标记代表正在使用的配置。"
                 ) {
-                    Column {
-                        Text(
-                            text = "查看与编辑规则",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium
+                    configFiles.forEachIndexed { idx, file ->
+                        IosTableRow(
+                            title = file.fileName,
+                            subtitleText = "${file.modifiedText} - ${file.sizeText}",
+                            showOrangeDot = file.isDefault,
+                            showCheckmark = file.isActive,
+                            showInfoButton = true,
+                            onClick = { onSelectConfigFile(file) },
+                            onInfoClick = { onInspectConfigFile(file) }
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "DOMAIN, IP-CIDR, GEOIP 智能分流规则",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Default.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
-                    )
-                }
-            }
-        }
-
-        // Preview of first 10 rules
-        item {
-            Text(
-                text = "规则列表预览 (${currentConfig.rules.size} 条)",
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-            )
-        }
-
-        items(currentConfig.rules.take(15)) { rule ->
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = rule.type.name.replace('_', '-'),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = if (rule.pattern.isNotEmpty()) rule.pattern else "默认路由",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Normal
-                        )
-                    }
-                    Text(
-                        text = rule.policy.name,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = when (rule.policy.name) {
-                            "DIRECT" -> MaterialTheme.colorScheme.secondary
-                            "REJECT" -> MaterialTheme.colorScheme.error
-                            else -> MaterialTheme.colorScheme.primary
+                        if (idx < configFiles.lastIndex) {
+                            IosDivider(startIndent = 16.dp)
                         }
-                    )
+                    }
                 }
             }
         }

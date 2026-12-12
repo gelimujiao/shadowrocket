@@ -12,8 +12,8 @@ android {
         applicationId = "com.shadowrocket.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "2.2.92-android"
+        versionCode = 2
+        versionName = "2.2.92"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -67,6 +67,7 @@ dependencies {
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.tv.foundation)
     implementation(libs.androidx.tv.material)
+    implementation(libs.kotlinx.serialization.json)
 
     debugImplementation(libs.androidx.ui.tooling)
 }

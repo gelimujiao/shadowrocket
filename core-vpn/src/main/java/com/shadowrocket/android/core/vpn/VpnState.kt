@@ -12,10 +12,19 @@ enum class ConnectionStatus {
 }
 
 data class TrafficStats(
-    val uploadSpeed: Long = 0L,     // Bytes / sec
-    val downloadSpeed: Long = 0L,   // Bytes / sec
-    val totalUpload: Long = 0L,     // Bytes
-    val totalDownload: Long = 0L    // Bytes
+    val uploadSpeed: Long = 0L,
+    val downloadSpeed: Long = 0L,
+    val totalUpload: Long = 0L,
+    val totalDownload: Long = 0L,
+    val wifiBytes: Long = 0L,
+    val wwanBytes: Long = 0L,
+    val proxyUpload: Long = 0L,
+    val proxyDownload: Long = 0L,
+    val directUpload: Long = 0L,
+    val directDownload: Long = 0L,
+    val directCount: Int = 0,
+    val proxyCount: Int = 0,
+    val rejectCount: Int = 0
 )
 
 object VpnStateHolder {
@@ -28,12 +37,26 @@ object VpnStateHolder {
     private val _activeNode = MutableStateFlow<ProxyNode?>(null)
     val activeNode = _activeNode.asStateFlow()
 
+    private val _connectedAtMillis = MutableStateFlow<Long?>(null)
+    val connectedAtMillis = _connectedAtMillis.asStateFlow()
+
     fun updateStatus(newStatus: ConnectionStatus) {
         _status.value = newStatus
+        if (newStatus == ConnectionStatus.CONNECTED) {
+            if (_connectedAtMillis.value == null) {
+                _connectedAtMillis.value = System.currentTimeMillis()
+            }
+        } else if (newStatus == ConnectionStatus.DISCONNECTED) {
+            _connectedAtMillis.value = null
+        }
     }
 
     fun updateTraffic(stats: TrafficStats) {
         _traffic.value = stats
+    }
+
+    fun resetTraffic() {
+        _traffic.value = TrafficStats()
     }
 
     fun setActiveNode(node: ProxyNode?) {
@@ -49,11 +72,11 @@ object NativeCoreBridge {
         try {
             System.loadLibrary("box")
         } catch (e: UnsatisfiedLinkError) {
-            // Loaded in production when libbox.so is packaged
+            // Loaded when libbox.so is bundled
         }
     }
 
     external fun startCore(configJson: String): Int
     external fun stopCore(): Int
-    external fun queryStats(): LongArray // [uplink, downlink, totalUp, totalDown]
+    external fun queryStats(): LongArray
 }

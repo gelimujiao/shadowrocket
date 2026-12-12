@@ -2,12 +2,15 @@ package com.shadowrocket.android.core.model
 
 import kotlinx.serialization.Serializable
 
+/**
+ * Exact Global Routing options from iOS DLWRoutingViewController.
+ */
 @Serializable
-enum class RoutingMode(val title: String, val subtitle: String) {
-    CONFIG("配置 (Config)", "根据规则列表进行智能路由分流"),
-    PROXY("全局代理 (Proxy)", "所有网络流量强制走当前选中的代理节点"),
-    DIRECT("全局直连 (Direct)", "所有网络流量直接连接，不通过代理"),
-    SCENE("场景分流 (Scene)", "根据当前所连 Wi-Fi 或移动网络自动切换规则")
+enum class RoutingMode(val title: String, val subtitle: String, val iosKey: String) {
+    CONFIG("配置", "根据配置文件规则转发流量。", "Config"),
+    PROXY("代理", "所有流量均通过代理节点转发。", "Proxy"),
+    DIRECT("直连", "不使用代理转发流量。", "Direct"),
+    SCENE("场景", "根据场景转发流量。", "Scene")
 }
 
 @Serializable
@@ -60,4 +63,12 @@ data class RuleItem(
     val policy: RulePolicy,
     val noResolve: Boolean = false,
     val comment: String? = null
+)
+
+@Serializable
+data class RuleMatchResult(
+    val input: String,
+    val matchedRule: RuleItem?,
+    val finalPolicy: RulePolicy,
+    val matchReason: String
 )
