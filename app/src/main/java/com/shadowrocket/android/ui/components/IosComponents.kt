@@ -75,22 +75,46 @@ fun FlagKitImage(
     val context = LocalContext.current
     val normalized = flagCode.uppercase().ifBlank { "WW" }
     val bitmap = remember(normalized) {
-        flagBitmapCache.getOrPut(normalized) {
-            val stream = runCatching { context.assets.open("flags/$normalized.png") }.getOrNull()
-                ?: context.assets.open("flags/WW.png")
-            stream.use { BitmapFactory.decodeStream(it).asImageBitmap() }
+        flagBitmapCache[normalized] ?: run {
+            val decoded = runCatching {
+                val stream = runCatching { context.assets.open("flags/$normalized.png") }.getOrNull()
+                    ?: context.assets.open("flags/WW.png")
+                stream.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+            }.getOrNull()
+            if (decoded != null) {
+                flagBitmapCache[normalized] = decoded
+            }
+            decoded
         }
     }
 
-    Image(
-        bitmap = bitmap,
-        contentDescription = normalized,
-        contentScale = ContentScale.Crop,
-        modifier = modifier
-            .size(width = 26.dp, height = 19.dp)
-            .clip(RoundedCornerShape(2.5.dp))
-            .border(0.5.dp, Color.Black.copy(alpha = 0.14f), RoundedCornerShape(2.5.dp))
-    )
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = normalized,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+                .size(width = 26.dp, height = 19.dp)
+                .clip(RoundedCornerShape(2.5.dp))
+                .border(0.5.dp, Color.Black.copy(alpha = 0.14f), RoundedCornerShape(2.5.dp))
+        )
+    } else {
+        Box(
+            modifier = modifier
+                .size(width = 26.dp, height = 19.dp)
+                .clip(RoundedCornerShape(2.5.dp))
+                .background(LocalShadowrocketColors.current.iconTint.copy(alpha = 0.14f))
+                .border(0.5.dp, Color.Black.copy(alpha = 0.14f), RoundedCornerShape(2.5.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = normalized.take(2),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = LocalShadowrocketColors.current.iconTint
+            )
+        }
+    }
 }
 
 /**
