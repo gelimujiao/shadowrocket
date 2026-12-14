@@ -25,6 +25,7 @@ import com.shadowrocket.android.ui.components.*
 import com.shadowrocket.android.ui.theme.LocalShadowrocketColors
 import com.shadowrocket.android.ui.theme.ShadowrocketFonts
 import com.shadowrocket.android.ui.theme.ShadowrocketIcons
+import kotlinx.coroutines.launch
 
 /**
  * Exact 1:1 port of iOS DLWConfigViewController (Config File Detail menu).
@@ -418,3 +419,80 @@ fun ModulesScreen(
         }
     }
 }
+
+/**
+ * Real embedded HTTP server screen mirroring iOS DLWConfigUploadViewController ("Wi-Fi 上传").
+ */
+@Composable
+fun WifiUploadScreen(
+    onConfigUploaded: (String) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalShadowrocketColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val ip = remember { com.shadowrocket.android.core.LocalWifiUploadServer.getLocalWifiIpAddress() }
+    val serverUrl = "http://$ip:8080"
+    var isRunning by remember { mutableStateOf(false) }
+
+    val server = remember {
+        com.shadowrocket.android.core.LocalWifiUploadServer(
+            context = context,
+            port = 8080,
+            onConfigUploaded = { name ->
+                scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                    onConfigUploaded(name)
+                }
+            }
+        )
+    }
+
+    DisposableEffect(Unit) {
+        isRunning = server.start(scope)
+        onDispose { server.stop() }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.tableBackground)
+    ) {
+        IosNavigationBar(title = "Wi-Fi 上传", onBackClick = onBack, backLabel = "配置")
+
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp)) {
+            item {
+                IosGroupedSection(topSpacing = 20.dp) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        ShadowrocketIcon(
+                            glyph = ShadowrocketIcons.WIFI_UPLOAD,
+                            size = 48.sp,
+                            tint = if (isRunning) colors.iconTint else colors.textDetail
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = if (isRunning) serverUrl else "服务启动失败",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = ShadowrocketFonts.Mono,
+                            color = colors.iconTint
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "1：连接到同一个 Wi-Fi\n2：在计算机浏览器打开 $serverUrl\n3：在浏览器中管理或上传配置文件\n\n上传时请不要离开此页或锁定手机。",
+                            fontSize = 13.5.sp,
+                            lineHeight = 22.sp,
+                            color = colors.textDetail
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

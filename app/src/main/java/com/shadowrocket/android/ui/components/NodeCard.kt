@@ -1,112 +1,265 @@
 package com.shadowrocket.android.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shadowrocket.android.core.model.ProxyNode
 import com.shadowrocket.android.ui.theme.LocalShadowrocketColors
 import com.shadowrocket.android.ui.theme.ShadowrocketIcons
+import kotlin.math.roundToInt
 
 /**
- * Pixel-accurate port of iOS DLWServerTableViewCell:
- * - Left 10dp Orange Dot (#FF9400, radius 5dp) at x=5dp when selected
- * - FlagKit 26x19 PNG image
- * - Primary title (16.5sp) + 2dp gap + Uppercase protocol typeLabel (10sp)
- * - Right-aligned pingLabel (12sp: #45995E success / #CE5747 timeout)
- * - Far-right blue (i) detail disclosure button
+ * Pixel-accurate port of iOS DLWServerTableViewCell with:
+ * - Authentic iOS Swipe-Left trailing actions: 二维码 (#FF9400), 测试 (#2473BD), 删除 (#ED402E)
+ * - Long-press context menu trigger
+ * - Batch editing multi-select mode
+ * - Left 10dp Orange Dot (#FF9400), FlagKit 26x19 PNG, 16sp title + 10sp uppercase protocol,
+ *   12sp right-aligned ping (#45995E / #CE5747), and blue (i) info button.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ServerTableRow(
     node: ProxyNode,
     isSelected: Boolean,
+    isEditing: Boolean = false,
+    isCheckedForEdit: Boolean = false,
     onSelect: () -> Unit,
     onInfoClick: () -> Unit,
+    onDelete: () -> Unit = {},
+    onShowQr: () -> Unit = {},
+    onTestSingle: () -> Unit = {},
+    onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = LocalShadowrocketColors.current
+    val density = LocalDensity.current
+    val actionWidthDp = 64.dp
+    val totalActionsPx = with(density) { (actionWidthDp * 3).toPx() }
 
-    Row(
+    var rawOffset by remember(node.id, isEditing) { mutableFloatStateOf(0f) }
+    val animatedOffset by animateFloatAsState(
+        targetValue = if (isEditing) 0f else rawOffset,
+        animationSpec = tween(durationMillis = 160),
+        label = "swipeOffset"
+    )
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 52.dp)
-            .clickable(onClick = onSelect)
-            .padding(start = 5.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .height(IntrinsicSize.Min)
+            .background(colors.cellBackground)
     ) {
-        // Orange selection dot (10dp circle, 5dp left offset) - space always reserved for alignment
-        Box(
-            modifier = Modifier.width(14.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            if (isSelected) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(colors.defaultDot)
+        // Trailing iOS Swipe Action Buttons (revealed when swiping left)
+        if (!isEditing && animatedOffset < -1f) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SwipeActionButton(
+                    label = "二维码",
+                    bgColor = colors.defaultDot,
+                    width = actionWidthDp,
+                    onClick = {
+                        rawOffset = 0f
+                        onShowQr()
+                    }
+                )
+                SwipeActionButton(
+                    label = "测试",
+                    bgColor = colors.iconTint,
+                    width = actionWidthDp,
+                    onClick = {
+                        rawOffset = 0f
+                        onTestSingle()
+                    }
+                )
+                SwipeActionButton(
+                    label = "删除",
+                    bgColor = colors.deleteRed,
+                    width = actionWidthDp,
+                    onClick = {
+                        rawOffset = 0f
+                        onDelete()
+                    }
                 )
             }
         }
 
-        Spacer(modifier = Modifier.width(4.dp))
+        // Foreground Cell Content
+        Row(
+            modifier = Modifier
+                .offset { IntOffset(animatedOffset.roundToInt(), 0) }
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 52.dp)
+                .background(colors.cellBackground)
+                .pointerInput(node.id, isEditing) {
+                    if (isEditing) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            rawOffset = if (rawOffset < -totalActionsPx * 0.35f) -totalActionsPx else 0f
+                        },
+                        onDragCancel = {
+                            rawOffset = if (rawOffset < -totalActionsPx * 0.35f) -totalActionsPx else 0f
+                        },
+                        onHorizontalDrag = { _, dragAmount ->
+                            rawOffset = (rawOffset + dragAmount).coerceIn(-totalActionsPx, 0f)
+                        }
+                    )
+                }
+                .combinedClickable(
+                    onClick = {
+                        if (rawOffset < -1f) {
+                            rawOffset = 0f
+                        } else {
+                            onSelect()
+                        }
+                    },
+                    onLongClick = {
+                        if (!isEditing) onLongClick()
+                    }
+                )
+                .padding(start = 5.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isEditing) {
+                // iOS Multi-Select Circle Checkbox
+                Box(
+                    modifier = Modifier
+                        .padding(start = 8.dp, end = 10.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(if (isCheckedForEdit) colors.iconTint else Color.Transparent)
+                        .border(
+                            width = 1.5.dp,
+                            color = if (isCheckedForEdit) colors.iconTint else colors.disclosureChevron,
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isCheckedForEdit) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            } else {
+                // Orange selection dot (10dp circle, 5dp left offset)
+                Box(
+                    modifier = Modifier.width(14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isSelected) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(colors.defaultDot)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+            }
 
-        // Crisp FlagKit PNG flag
-        FlagKitImage(flagCode = node.flagCode)
+            // Crisp FlagKit PNG flag
+            FlagKitImage(flagCode = node.flagCode)
 
-        Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
-        // Node name + 10sp uppercase protocol subtitle
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = node.name,
-                fontSize = 16.sp,
-                lineHeight = 20.sp,
-                color = colors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = node.detailTypeText(),
-                fontSize = 10.sp,
-                lineHeight = 12.sp,
-                color = colors.textDetail,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            // Node name + 10sp uppercase protocol subtitle
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = node.name,
+                    fontSize = 16.sp,
+                    lineHeight = 20.sp,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = node.detailTypeText(),
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    color = colors.textDetail,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (!isEditing) {
+                val pingText = when {
+                    node.pingMs >= 0L -> "${node.pingMs}ms"
+                    node.pingMs == -2L -> "超时"
+                    else -> ""
+                }
+                if (pingText.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = pingText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = if (node.pingMs >= 0L) colors.pingSuccess else colors.pingTimeout,
+                        maxLines = 1
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(2.dp))
+                IosInfoButton(onClick = onInfoClick)
+            }
         }
+    }
+}
 
-        // Right-aligned ping label (exact 12pt from DLWServerTableViewCell)
-        val pingText = when {
-            node.pingMs >= 0L -> "${node.pingMs}ms"
-            node.pingMs == -2L -> "超时"
-            else -> ""
-        }
-        if (pingText.isNotEmpty()) {
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = pingText,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Normal,
-                color = if (node.pingMs >= 0L) colors.pingSuccess else colors.pingTimeout,
-                maxLines = 1
-            )
-        }
-
-        Spacer(modifier = Modifier.width(2.dp))
-
-        // Exact iOS blue detail info (i) button
-        IosInfoButton(onClick = onInfoClick)
+@Composable
+private fun SwipeActionButton(
+    label: String,
+    bgColor: Color,
+    width: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .width(width)
+            .fillMaxHeight()
+            .background(bgColor)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
     }
 }
 
@@ -120,6 +273,7 @@ fun SubscriptionFolderRow(
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onUpdateClick: () -> Unit,
+    onDeleteGroup: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = LocalShadowrocketColors.current
@@ -162,6 +316,19 @@ fun SubscriptionFolderRow(
                 glyph = ShadowrocketIcons.UPDATE_RELOAD,
                 size = 20.sp,
                 tint = colors.iconTint
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onDeleteGroup),
+            contentAlignment = Alignment.Center
+        ) {
+            ShadowrocketIcon(
+                glyph = ShadowrocketIcons.DELETE_SERVERS,
+                size = 18.sp,
+                tint = colors.deleteRed
             )
         }
     }

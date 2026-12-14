@@ -164,8 +164,10 @@ fun TestMethodScreen(
 fun ServerEditorScreen(
     existingNode: ProxyNode?,
     onSave: (ProxyNode) -> Unit,
+    onAddSubscription: ((url: String, remarks: String) -> Unit)? = null,
     onDelete: ((ProxyNode) -> Unit)? = null,
     onShareUri: ((ProxyNode) -> Unit)? = null,
+    onShowQr: ((ProxyNode) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -177,6 +179,7 @@ fun ServerEditorScreen(
     var uuid by remember { mutableStateOf(existingNode?.uuid ?: "") }
     var method by remember { mutableStateOf(existingNode?.method?.ifEmpty { "aes-128-gcm" } ?: "aes-128-gcm") }
     var remarks by remember { mutableStateOf(existingNode?.name ?: "") }
+    var subUrl by remember { mutableStateOf(existingNode?.subscriptionUrl ?: "") }
     var tlsEnabled by remember { mutableStateOf(existingNode?.tlsEnabled ?: (protocol in listOf(ProxyProtocol.TROJAN, ProxyProtocol.HYSTERIA2, ProxyProtocol.VLESS, ProxyProtocol.TUIC))) }
     var sni by remember { mutableStateOf(existingNode?.sni ?: "") }
     var allowInsecure by remember { mutableStateOf(existingNode?.allowInsecure ?: false) }
@@ -184,7 +187,12 @@ fun ServerEditorScreen(
     var obfs by remember { mutableStateOf(existingNode?.obfs ?: "") }
     var showProtocolPicker by remember { mutableStateOf(false) }
 
-    val canSave = server.isNotBlank() && (port.toIntOrNull() in 1..65535)
+    val isSubMode = protocol == ProxyProtocol.SUBSCRIBE
+    val canSave = if (isSubMode) {
+        subUrl.isNotBlank() && (subUrl.trim().startsWith("http") || subUrl.trim().startsWith("sub://"))
+    } else {
+        server.isNotBlank() && (port.toIntOrNull() in 1..65535)
+    }
 
     fun buildNode(): ProxyNode {
         val finalName = remarks.trim().ifEmpty { server.trim() }
@@ -223,23 +231,25 @@ fun ServerEditorScreen(
             ) {
                 item {
                     IosGroupedSection {
-                        val selectable = listOf(
-                            ProxyProtocol.SHADOWSOCKS,
-                            ProxyProtocol.SHADOWSOCKS_R,
-                            ProxyProtocol.VMESS,
-                            ProxyProtocol.VLESS,
-                            ProxyProtocol.TROJAN,
-                            ProxyProtocol.HYSTERIA2,
-                            ProxyProtocol.TUIC,
-                            ProxyProtocol.WIREGUARD,
-                            ProxyProtocol.SNELL,
-                            ProxyProtocol.SOCKS5,
-                            ProxyProtocol.HTTP,
-                            ProxyProtocol.HTTPS
-                        )
+                        val selectable = buildList {
+                            if (existingNode == null) add(ProxyProtocol.SUBSCRIBE)
+                            add(ProxyProtocol.SHADOWSOCKS)
+                            add(ProxyProtocol.SHADOWSOCKS_R)
+                            add(ProxyProtocol.VMESS)
+                            add(ProxyProtocol.VLESS)
+                            add(ProxyProtocol.TROJAN)
+                            add(ProxyProtocol.HYSTERIA2)
+                            add(ProxyProtocol.TUIC)
+                            add(ProxyProtocol.WIREGUARD)
+                            add(ProxyProtocol.SNELL)
+                            add(ProxyProtocol.SOCKS5)
+                            add(ProxyProtocol.HTTP)
+                            add(ProxyProtocol.HTTPS)
+                        }
                         selectable.forEachIndexed { idx, p ->
                             IosTableRow(
-                                title = p.displayName,
+                                title = if (p == ProxyProtocol.SUBSCRIBE) "Subscribe (订阅)" else p.displayName,
+                                subtitleText = if (p == ProxyProtocol.SUBSCRIBE) "订阅 URL 或 Base64 节点列表" else null,
                                 showCheckmark = protocol == p,
                                 onClick = {
                                     protocol = p
@@ -273,7 +283,13 @@ fun ServerEditorScreen(
                 IosNavTextButton(
                     text = "完成",
                     enabled = canSave,
-                    onClick = { onSave(buildNode()) }
+                    onClick = {
+                        if (isSubMode) {
+                            onAddSubscription?.invoke(subUrl.trim(), remarks.trim())
+                        } else {
+                            onSave(buildNode())
+                        }
+                    }
                 )
             }
         )
@@ -287,114 +303,144 @@ fun ServerEditorScreen(
                 IosGroupedSection(topSpacing = 14.dp) {
                     IosTableRow(
                         title = "类型",
-                        detailText = protocol.displayName,
+                        detailText = if (isSubMode) "Subscribe" else protocol.displayName,
                         showChevron = true,
                         onClick = { showProtocolPicker = true }
                     )
                 }
             }
 
-            // Section 1: Server credentials
-            item {
-                IosGroupedSection {
-                    IosTextInputRow(
-                        label = "地址",
-                        value = server,
-                        placeholder = "必填",
-                        onValueChange = { server = it }
-                    )
-                    IosDivider(startIndent = 16.dp)
-                    IosTextInputRow(
-                        label = "端口",
-                        value = port,
-                        placeholder = "必填",
-                        keyboardType = KeyboardType.Number,
-                        onValueChange = { port = it.filter { ch -> ch.isDigit() } }
-                    )
-                    IosDivider(startIndent = 16.dp)
-                    if (protocol == ProxyProtocol.VMESS || protocol == ProxyProtocol.VLESS || protocol == ProxyProtocol.TUIC) {
+            if (isSubMode) {
+                item {
+                    IosGroupedSection(
+                        footerTitle = "支持输入 Shadowrocket 订阅 URL (https:// 或 sub://)，保存后自动拉取节点列表。"
+                    ) {
                         IosTextInputRow(
-                            label = "UUID",
-                            value = uuid,
-                            placeholder = "必填",
-                            onValueChange = { uuid = it }
+                            label = "URL",
+                            value = subUrl,
+                            placeholder = "https://...",
+                            onValueChange = { subUrl = it }
                         )
                         IosDivider(startIndent = 16.dp)
-                    }
-                    if (protocol != ProxyProtocol.VLESS) {
                         IosTextInputRow(
-                            label = "密码",
-                            value = password,
-                            placeholder = "选填",
-                            isPassword = true,
-                            onValueChange = { password = it }
+                            label = "备注",
+                            value = remarks,
+                            placeholder = "选填 (如：机场订阅)",
+                            onValueChange = { remarks = it }
                         )
-                        IosDivider(startIndent = 16.dp)
                     }
-                    if (protocol == ProxyProtocol.SHADOWSOCKS || protocol == ProxyProtocol.SHADOWSOCKS_R) {
-                        IosTextInputRow(
-                            label = "算法",
-                            value = method,
-                            placeholder = "aes-128-gcm",
-                            onValueChange = { method = it }
-                        )
-                        IosDivider(startIndent = 16.dp)
-                    }
-                    IosTextInputRow(
-                        label = "备注",
-                        value = remarks,
-                        placeholder = "选填 (如：香港 01)",
-                        onValueChange = { remarks = it }
-                    )
                 }
-            }
-
-            // Section 2: Transport / TLS / UDP
-            item {
-                IosGroupedSection {
-                    IosTextInputRow(
-                        label = "混淆",
-                        value = obfs,
-                        placeholder = "none / websocket / http",
-                        onValueChange = { obfs = it }
-                    )
-                    IosDivider(startIndent = 16.dp)
-                    IosTableRow(
-                        title = "TLS",
-                        trailingContent = {
-                            IosSwitch(checked = tlsEnabled, onCheckedChange = { tlsEnabled = it })
-                        }
-                    )
-                    if (tlsEnabled) {
+            } else {
+                // Section 1: Server credentials
+                item {
+                    IosGroupedSection {
+                        IosTextInputRow(
+                            label = "地址",
+                            value = server,
+                            placeholder = "必填",
+                            onValueChange = { server = it }
+                        )
                         IosDivider(startIndent = 16.dp)
                         IosTextInputRow(
-                            label = "SNI",
-                            value = sni,
-                            placeholder = "选填",
-                            onValueChange = { sni = it }
+                            label = "端口",
+                            value = port,
+                            placeholder = "必填",
+                            keyboardType = KeyboardType.Number,
+                            onValueChange = { port = it.filter { ch -> ch.isDigit() } }
+                        )
+                        IosDivider(startIndent = 16.dp)
+                        if (protocol == ProxyProtocol.VMESS || protocol == ProxyProtocol.VLESS || protocol == ProxyProtocol.TUIC) {
+                            IosTextInputRow(
+                                label = "UUID",
+                                value = uuid,
+                                placeholder = "必填",
+                                onValueChange = { uuid = it }
+                            )
+                            IosDivider(startIndent = 16.dp)
+                        }
+                        if (protocol != ProxyProtocol.VLESS) {
+                            IosTextInputRow(
+                                label = "密码",
+                                value = password,
+                                placeholder = "选填",
+                                isPassword = true,
+                                onValueChange = { password = it }
+                            )
+                            IosDivider(startIndent = 16.dp)
+                        }
+                        if (protocol == ProxyProtocol.SHADOWSOCKS || protocol == ProxyProtocol.SHADOWSOCKS_R) {
+                            IosTextInputRow(
+                                label = "算法",
+                                value = method,
+                                placeholder = "aes-128-gcm",
+                                onValueChange = { method = it }
+                            )
+                            IosDivider(startIndent = 16.dp)
+                        }
+                        IosTextInputRow(
+                            label = "备注",
+                            value = remarks,
+                            placeholder = "选填 (如：香港 01)",
+                            onValueChange = { remarks = it }
+                        )
+                    }
+                }
+
+                // Section 2: Transport / TLS / UDP
+                item {
+                    IosGroupedSection {
+                        IosTextInputRow(
+                            label = "混淆",
+                            value = obfs,
+                            placeholder = "none / websocket / http",
+                            onValueChange = { obfs = it }
                         )
                         IosDivider(startIndent = 16.dp)
                         IosTableRow(
-                            title = "允许不安全",
+                            title = "TLS",
                             trailingContent = {
-                                IosSwitch(checked = allowInsecure, onCheckedChange = { allowInsecure = it })
+                                IosSwitch(checked = tlsEnabled, onCheckedChange = { tlsEnabled = it })
+                            }
+                        )
+                        if (tlsEnabled) {
+                            IosDivider(startIndent = 16.dp)
+                            IosTextInputRow(
+                                label = "SNI",
+                                value = sni,
+                                placeholder = "选填",
+                                onValueChange = { sni = it }
+                            )
+                            IosDivider(startIndent = 16.dp)
+                            IosTableRow(
+                                title = "允许不安全",
+                                trailingContent = {
+                                    IosSwitch(checked = allowInsecure, onCheckedChange = { allowInsecure = it })
+                                }
+                            )
+                        }
+                        IosDivider(startIndent = 16.dp)
+                        IosTableRow(
+                            title = "UDP 转发",
+                            trailingContent = {
+                                IosSwitch(checked = udpRelay, onCheckedChange = { udpRelay = it })
                             }
                         )
                     }
-                    IosDivider(startIndent = 16.dp)
-                    IosTableRow(
-                        title = "UDP 转发",
-                        trailingContent = {
-                            IosSwitch(checked = udpRelay, onCheckedChange = { udpRelay = it })
-                        }
-                    )
                 }
             }
 
-            // Section 3: Share & Delete (edit mode)
+            // Section 3: QR, Share & Delete (edit mode)
             if (existingNode != null) {
                 item {
                     IosGroupedSection {
+                        if (onShowQr != null) {
+                            IosTableRow(
+                                title = "生成二维码",
+                                titleColor = colors.iconTint,
+                                onClick = { onShowQr(buildNode()) }
+                            )
+                            IosDivider(startIndent = 16.dp)
+                        }
                         if (onShareUri != null) {
                             IosTableRow(
                                 title = "复制节点链接",

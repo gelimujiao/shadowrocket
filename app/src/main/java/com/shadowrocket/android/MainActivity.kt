@@ -8,8 +8,10 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.net.VpnService
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -41,19 +43,24 @@ import com.shadowrocket.android.ui.screens.*
 import com.shadowrocket.android.ui.theme.LocalShadowrocketColors
 import com.shadowrocket.android.ui.theme.ShadowrocketTheme
 import com.shadowrocket.android.ui.tv.TvHomeScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 sealed interface SubRoute {
     // Home subroutes
     data object GlobalRouting : SubRoute
     data object TestMethod : SubRoute
     data class ServerEditor(val node: ProxyNode?) : SubRoute
+    data class QrScanner(val forConfig: Boolean = false) : SubRoute
+    data class QrCodeShare(val node: ProxyNode) : SubRoute
 
     // Config subroutes
     data class ConfigDetail(val file: ConfigFileMeta) : SubRoute
@@ -62,6 +69,7 @@ sealed interface SubRoute {
     data class PlainTextEditor(val file: ConfigFileMeta) : SubRoute
     data object TestRule : SubRoute
     data object Modules : SubRoute
+    data object WifiUpload : SubRoute
 
     // Data subroutes
     data object Statistics : SubRoute
@@ -101,7 +109,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val scope = rememberCoroutineScope()
 
-            // Persistent Settings (Light/Dark/Default, Legacy Style, Custom Colors, Test Method, etc.)
+            // Persistent Settings
             var settings by remember { mutableStateOf(AppPersistence.loadSettings(this@MainActivity)) }
             fun updateSettings(newSettings: AppSettings) {
                 settings = newSettings
@@ -119,11 +127,11 @@ class MainActivity : ComponentActivity() {
                 val trafficStats by VpnStateHolder.traffic.collectAsState()
                 val connectedAtMillis by VpnStateHolder.connectedAtMillis.collectAsState()
 
-                // HUD Toast message (mirrors SVProgressHUD)
+                // SVProgressHUD-style floating toast
                 var hudMessage by remember { mutableStateOf<String?>(null) }
                 LaunchedEffect(hudMessage) {
                     if (hudMessage != null) {
-                        delay(2100L)
+                        delay(2200L)
                         hudMessage = null
                     }
                 }
@@ -131,29 +139,55 @@ class MainActivity : ComponentActivity() {
                     hudMessage = msg
                 }
 
-                // Official default.conf extracted from Shadowrocket 2.2.92
-                var defaultConfRaw by remember {
+                // Persistent Local .conf files (backed by filesDir/configs/)
+                var configFiles by remember {
                     AssetLoader.ensureGeoIpDatabase(this@MainActivity)
-                    mutableStateOf(AssetLoader.loadDefaultConfigRaw(this@MainActivity))
+                    ConfigFileStorage.ensureDefaultConfig(this@MainActivity)
+                    mutableStateOf(ConfigFileStorage.listConfigs(this@MainActivity))
                 }
-                val parsedDefaultConfig = remember(defaultConfRaw) {
-                    ShadowrocketConfParser.parse(defaultConfRaw, "default.conf")
+                fun reloadConfigFiles() {
+                    configFiles = ConfigFileStorage.listConfigs(this@MainActivity)
                 }
 
-                var configFiles by remember(defaultConfRaw) {
-                    val kb = String.format(Locale.US, "%.1f KB", defaultConfRaw.toByteArray().size / 1024.0)
-                    mutableStateOf(
-                        listOf(
-                            ConfigFileMeta(
-                                fileName = "default.conf",
-                                modifiedText = "2026-10-27 14:24",
-                                sizeText = kb,
-                                isDefault = true,
-                                isActive = true,
-                                rawContent = defaultConfRaw
-                            )
-                        )
-                    )
+                val activeConfigMeta = remember(configFiles) {
+                    configFiles.firstOrNull { it.isActive } ?: configFiles.firstOrNull()
+                }
+                val parsedActiveConfig = remember(activeConfigMeta) {
+                    if (activeConfigMeta != null && activeConfigMeta.rawContent.isNotEmpty()) {
+                        ShadowrocketConfParser.parse(activeConfigMeta.rawContent, activeConfigMeta.fileName)
+                    } else {
+                        AssetLoader.loadDefaultConfig(this@MainActivity)
+                    }
+                }
+
+                // System Document Picker for Config -> 导入...
+                val configFilePicker = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        scope.launch {
+                            val imported = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    var name = "imported_${SimpleDateFormat("HHmmss", Locale.US).format(Date())}.conf"
+                                    contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                        if (cursor.moveToFirst() && idx >= 0) {
+                                            name = cursor.getString(idx) ?: name
+                                        }
+                                    }
+                                    val text = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                                    ConfigFileStorage.saveConfig(this@MainActivity, name, text)
+                                    name
+                                }.getOrNull()
+                            }
+                            if (imported != null) {
+                                reloadConfigFiles()
+                                showHud("已导入配置：$imported")
+                            } else {
+                                showHud("导入配置文件失败")
+                            }
+                        }
+                    }
                 }
 
                 var modules by remember {
@@ -256,6 +290,36 @@ class MainActivity : ComponentActivity() {
                     VpnStateHolder.setActiveNode(node)
                 }
 
+                fun deleteNode(node: ProxyNode) {
+                    val next = nodes.filterNot { it.id == node.id }
+                    updateNodes(next)
+                    if (selectedNodeId == node.id) {
+                        selectedNodeId = next.firstOrNull()?.id
+                        AppPersistence.saveSelectedNodeId(this@MainActivity, selectedNodeId)
+                    }
+                    showHud("已删除：${node.name}")
+                }
+
+                fun deleteNodesBatch(ids: Set<String>) {
+                    if (ids.isEmpty()) return
+                    val next = nodes.filterNot { it.id in ids }
+                    updateNodes(next)
+                    if (selectedNodeId in ids) {
+                        selectedNodeId = next.firstOrNull()?.id
+                        AppPersistence.saveSelectedNodeId(this@MainActivity, selectedNodeId)
+                    }
+                    showHud("已删除 ${ids.size} 个节点")
+                }
+
+                fun duplicateNode(node: ProxyNode) {
+                    val copy = node.copy(
+                        id = UUID.randomUUID().toString(),
+                        name = "${node.name} 副本"
+                    )
+                    updateNodes(nodes + copy)
+                    showHud("已复制节点：${node.name}")
+                }
+
                 var routingMode by remember { mutableStateOf(AppPersistence.loadRoutingMode(this@MainActivity)) }
                 fun updateRoutingMode(mode: RoutingMode) {
                     routingMode = mode
@@ -274,7 +338,6 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // Sample logs for Proxy / DNS log viewers
                 var proxyLogs by remember {
                     mutableStateOf(
                         listOf(
@@ -294,27 +357,15 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // Navigation State
                 var currentTab by remember { mutableStateOf(MainTab.HOME) }
                 val navStack = remember { mutableStateListOf<SubRoute>() }
                 var isTestingPing by remember { mutableStateOf(false) }
+                var isUpdatingSubs by remember { mutableStateOf(false) }
                 var showImportDialog by remember { mutableStateOf(false) }
                 var importDialogInitialText by remember { mutableStateOf("") }
                 var showDeleteAllConfirm by remember { mutableStateOf(false) }
                 var showResetConfirm by remember { mutableStateOf(false) }
                 var showRestoreConfigConfirm by remember { mutableStateOf(false) }
-
-                // Handle incoming URL scheme launch
-                LaunchedEffect(incomingUri) {
-                    if (!incomingUri.isNullOrBlank()) {
-                        val imported = NodeUriParser.parseBatch(incomingUri)
-                        if (imported.isNotEmpty()) {
-                            updateNodes(nodes + imported)
-                            selectNode(imported.first())
-                            showHud("已导入 ${imported.size} 个节点")
-                        }
-                    }
-                }
 
                 fun copyToClipboard(label: String, text: String) {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -326,15 +377,73 @@ class MainActivity : ComponentActivity() {
                     return cm.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
                 }
 
-                fun importNodesFromText(raw: String) {
-                    val parsed = NodeUriParser.parseBatch(raw)
+                fun fetchRemoteSubscription(url: String, remarks: String? = null) {
+                    isUpdatingSubs = true
+                    showHud("正在拉取订阅...")
+                    scope.launch {
+                        val res = SubscriptionFetcher.fetchSubscription(url, remarks)
+                        isUpdatingSubs = false
+                        res.onSuccess { fetched ->
+                            val normUrl = SubscriptionFetcher.normalizeSubscriptionUrl(url)
+                            val kept = nodes.filterNot { it.subscriptionUrl == normUrl }
+                            updateNodes(kept + fetched)
+                            if (selectedNode == null) selectNode(fetched.first())
+                            showHud("订阅更新成功，共 ${fetched.size} 个节点")
+                        }.onFailure { err ->
+                            showHud("订阅拉取失败：${err.message ?: "网络错误"}")
+                        }
+                    }
+                }
+
+                fun downloadRemoteConfig(url: String) {
+                    showHud("正在下载远程配置...")
+                    scope.launch {
+                        val res = SubscriptionFetcher.downloadConfig(url)
+                        res.onSuccess { (fileName, content) ->
+                            ConfigFileStorage.saveConfig(this@MainActivity, fileName, content)
+                            reloadConfigFiles()
+                            showHud("已下载配置：$fileName")
+                        }.onFailure { err ->
+                            showHud("配置下载失败：${err.message ?: "网络错误"}")
+                        }
+                    }
+                }
+
+                fun importSmartPayload(raw: String, preferConfig: Boolean = false) {
+                    val trimmed = raw.trim()
+                    if (trimmed.isEmpty()) {
+                        showHud("内容为空")
+                        return
+                    }
+                    if (preferConfig && (trimmed.startsWith("http://") || trimmed.startsWith("https://"))) {
+                        downloadRemoteConfig(trimmed)
+                        return
+                    }
+                    if (trimmed.startsWith("sub://", ignoreCase = true) ||
+                        ((trimmed.startsWith("http://") || trimmed.startsWith("https://")) && !trimmed.contains("\n"))
+                    ) {
+                        if (trimmed.endsWith(".conf", ignoreCase = true)) {
+                            downloadRemoteConfig(trimmed)
+                        } else {
+                            fetchRemoteSubscription(trimmed)
+                        }
+                        return
+                    }
+                    val parsed = NodeUriParser.parseBatch(trimmed)
                     if (parsed.isEmpty()) {
-                        showHud("未识别到有效的节点链接")
+                        showHud("未识别到有效的节点或订阅链接")
                     } else {
                         val next = if (settings.overwriteExisting) parsed else (nodes + parsed)
                         updateNodes(next)
                         if (selectedNode == null) selectNode(parsed.first())
                         showHud("成功导入 ${parsed.size} 个节点")
+                    }
+                }
+
+                // Handle incoming URL scheme launch
+                LaunchedEffect(incomingUri) {
+                    if (!incomingUri.isNullOrBlank()) {
+                        importSmartPayload(incomingUri)
                     }
                 }
 
@@ -349,6 +458,15 @@ class MainActivity : ComponentActivity() {
                         updateNodes(nodes.map { n -> n.copy(pingMs = results[n.id] ?: n.pingMs) })
                         isTestingPing = false
                         showHud("连通性测试完成 (${settings.testMethod.label})")
+                    }
+                }
+
+                fun testSingleNode(node: ProxyNode) {
+                    scope.launch {
+                        showHud("正在测试 ${node.name}...")
+                        val rtt = LatencyTester.testNode(node)
+                        updateNodes(nodes.map { if (it.id == node.id) it.copy(pingMs = rtt) else it })
+                        showHud(if (rtt >= 0L) "${node.name}：${rtt}ms" else "${node.name}：超时")
                     }
                 }
 
@@ -370,7 +488,7 @@ class MainActivity : ComponentActivity() {
                     pendingConfigJson = SingBoxConfigGenerator.generate(
                         selectedNode = active,
                         routingMode = routingMode,
-                        config = parsedDefaultConfig,
+                        config = parsedActiveConfig,
                         disallowedApps = disallowed
                     )
                     pendingNodeName = active.name
@@ -383,7 +501,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // System Back button pops sub-screen stack cleanly
                 BackHandler(enabled = navStack.isNotEmpty()) {
                     navStack.removeAt(navStack.lastIndex)
                 }
@@ -418,42 +535,67 @@ class MainActivity : ComponentActivity() {
                                 showHud(if (exists) "已保存节点" else "已添加节点")
                                 onPop()
                             },
+                            onAddSubscription = { url, remarks ->
+                                onPop()
+                                fetchRemoteSubscription(url, remarks)
+                            },
                             onDelete = { toDel ->
-                                val next = nodes.filterNot { it.id == toDel.id }
-                                updateNodes(next)
-                                if (selectedNodeId == toDel.id) {
-                                    selectedNodeId = next.firstOrNull()?.id
-                                    AppPersistence.saveSelectedNodeId(this@MainActivity, selectedNodeId)
-                                }
-                                showHud("已删除节点")
+                                deleteNode(toDel)
                                 onPop()
                             },
                             onShareUri = { node ->
                                 copyToClipboard("Shadowrocket URI", NodeUriParser.exportUri(node))
                                 showHud("已复制节点链接到剪贴板")
                             },
-                            onBack = onPop
-                        )
-                        is SubRoute.ConfigDetail -> ConfigDetailScreen(
-                            configFile = route.file,
-                            parsedConfig = parsedDefaultConfig,
-                            onOpenGeneral = { navStack.add(SubRoute.ConfigGeneral(parsedDefaultConfig)) },
-                            onOpenRules = { navStack.add(SubRoute.ConfigRules(parsedDefaultConfig)) },
-                            onOpenPlainText = { navStack.add(SubRoute.PlainTextEditor(route.file)) },
-                            onOpenTestRule = { navStack.add(SubRoute.TestRule) },
-                            onDuplicateConfig = {
-                                val ts = SimpleDateFormat("HHmmss", Locale.US).format(Date())
-                                val copyMeta = route.file.copy(
-                                    fileName = "copy_$ts.conf",
-                                    isDefault = false,
-                                    isActive = false
-                                )
-                                configFiles = configFiles + copyMeta
-                                showHud("已复制为 ${copyMeta.fileName}")
+                            onShowQr = { node ->
+                                navStack.add(SubRoute.QrCodeShare(node))
                             },
-                            onShowMessage = ::showHud,
                             onBack = onPop
                         )
+                        is SubRoute.QrScanner -> QrScannerScreen(
+                            title = if (route.forConfig) "扫描配置二维码" else "扫描二维码",
+                            onQrScanned = { scannedText ->
+                                onPop()
+                                importSmartPayload(scannedText, preferConfig = route.forConfig)
+                            },
+                            onManualPaste = {
+                                onPop()
+                                importDialogInitialText = readClipboard()
+                                showImportDialog = true
+                            },
+                            onMessage = ::showHud,
+                            onClose = onPop
+                        )
+                        is SubRoute.QrCodeShare -> QrCodeShareScreen(
+                            node = route.node,
+                            onCopyUri = { uri ->
+                                copyToClipboard("Shadowrocket URI", uri)
+                                showHud("已复制节点链接")
+                            },
+                            onBack = onPop
+                        )
+                        is SubRoute.ConfigDetail -> {
+                            val parsedFile = remember(route.file) {
+                                ShadowrocketConfParser.parse(route.file.rawContent, route.file.fileName)
+                            }
+                            ConfigDetailScreen(
+                                configFile = route.file,
+                                parsedConfig = parsedFile,
+                                onOpenGeneral = { navStack.add(SubRoute.ConfigGeneral(parsedFile)) },
+                                onOpenRules = { navStack.add(SubRoute.ConfigRules(parsedFile)) },
+                                onOpenPlainText = { navStack.add(SubRoute.PlainTextEditor(route.file)) },
+                                onOpenTestRule = { navStack.add(SubRoute.TestRule) },
+                                onDuplicateConfig = {
+                                    val ts = SimpleDateFormat("HHmmss", Locale.US).format(Date())
+                                    val copyName = "copy_$ts.conf"
+                                    ConfigFileStorage.saveConfig(this@MainActivity, copyName, route.file.rawContent)
+                                    reloadConfigFiles()
+                                    showHud("已复制为 $copyName")
+                                },
+                                onShowMessage = ::showHud,
+                                onBack = onPop
+                            )
+                        }
                         is SubRoute.ConfigGeneral -> ConfigGeneralScreen(
                             general = route.config.general,
                             onBack = onPop
@@ -464,22 +606,30 @@ class MainActivity : ComponentActivity() {
                         )
                         is SubRoute.PlainTextEditor -> PlainTextConfigEditorScreen(
                             fileName = route.file.fileName,
-                            initialContent = defaultConfRaw,
+                            initialContent = route.file.rawContent,
                             onSave = { updated ->
-                                defaultConfRaw = updated
+                                ConfigFileStorage.saveConfig(this@MainActivity, route.file.fileName, updated)
+                                reloadConfigFiles()
                                 showHud("已保存 ${route.file.fileName}")
                                 onPop()
                             },
                             onBack = onPop
                         )
                         SubRoute.TestRule -> TestRuleScreen(
-                            config = parsedDefaultConfig,
+                            config = parsedActiveConfig,
                             onBack = onPop
                         )
                         SubRoute.Modules -> ModulesScreen(
                             modules = modules,
                             onToggleModule = { id, enabled ->
                                 modules = modules.map { if (it.id == id) it.copy(enabled = enabled) else it }
+                            },
+                            onBack = onPop
+                        )
+                        SubRoute.WifiUpload -> WifiUploadScreen(
+                            onConfigUploaded = { name ->
+                                reloadConfigFiles()
+                                showHud("已通过 Wi-Fi 接收配置：$name")
                             },
                             onBack = onPop
                         )
@@ -571,50 +721,91 @@ class MainActivity : ComponentActivity() {
                             routingMode = routingMode,
                             settings = settings,
                             isTestingPing = isTestingPing,
+                            isUpdatingSubs = isUpdatingSubs,
                             onToggleVpn = ::toggleVpn,
                             onOpenRouting = { navStack.add(SubRoute.GlobalRouting) },
                             onRunConnectivityTest = ::runConnectivityTest,
+                            onTestSingleNode = ::testSingleNode,
                             onOpenTestMethod = { navStack.add(SubRoute.TestMethod) },
                             onSelectNode = ::selectNode,
                             onEditNode = { navStack.add(SubRoute.ServerEditor(it)) },
-                            onAddNode = { navStack.add(SubRoute.ServerEditor(null)) },
-                            onQrImport = {
-                                importDialogInitialText = ""
-                                showImportDialog = true
+                            onDeleteNode = ::deleteNode,
+                            onDeleteNodesBatch = ::deleteNodesBatch,
+                            onDuplicateNode = ::duplicateNode,
+                            onCopyNodeUri = { node ->
+                                copyToClipboard("Shadowrocket URI", NodeUriParser.exportUri(node))
+                                showHud("已复制节点链接")
                             },
+                            onShowNodeQr = { node -> navStack.add(SubRoute.QrCodeShare(node)) },
+                            onAddNode = { navStack.add(SubRoute.ServerEditor(null)) },
+                            onOpenQrScanner = { navStack.add(SubRoute.QrScanner(forConfig = false)) },
                             onPasteFromClipboard = {
                                 val clip = readClipboard()
                                 if (clip.isBlank()) {
                                     importDialogInitialText = ""
                                     showImportDialog = true
                                 } else {
-                                    importNodesFromText(clip)
+                                    importSmartPayload(clip)
                                 }
                             },
-                            onRefreshSubscriptions = { showHud("节点列表已刷新") },
-                            onSortNodes = {
+                            onRefreshSubscriptions = { specificUrl ->
+                                val urls = if (specificUrl != null) listOf(specificUrl)
+                                else nodes.mapNotNull { it.subscriptionUrl }.distinct()
+                                if (urls.isEmpty()) {
+                                    showHud("暂无远程订阅，可点击右上角 + 添加订阅")
+                                } else {
+                                    urls.forEach { fetchRemoteSubscription(it) }
+                                }
+                            },
+                            onDeleteSubscriptionGroup = { groupName ->
+                                val next = nodes.filterNot { it.group == groupName && !it.subscriptionUrl.isNullOrBlank() }
+                                updateNodes(next)
+                                showHud("已删除订阅分组：$groupName")
+                            },
+                            onSortByPing = {
                                 val sorted = nodes.sortedWith(
                                     compareBy<ProxyNode> { if (it.pingMs < 0) Long.MAX_VALUE else it.pingMs }
                                         .thenBy { it.name }
                                 )
                                 updateNodes(sorted)
-                                showHud("已按延迟升序排序")
+                                showHud("已按 Ping 延迟排序")
+                            },
+                            onSortByName = {
+                                updateNodes(nodes.sortedBy { it.name.lowercase() })
+                                showHud("已按名称排序")
+                            },
+                            onDeleteTimeoutNodes = {
+                                val timeoutIds = nodes.filter { it.pingMs == -2L }.map { it.id }.toSet()
+                                if (timeoutIds.isEmpty()) {
+                                    showHud("当前没有超时节点")
+                                } else {
+                                    deleteNodesBatch(timeoutIds)
+                                }
                             },
                             onOpenProxyGroups = { showHud("当前共 ${nodes.size} 个可用节点") }
                         )
                         MainTab.CONFIG -> ConfigScreen(
                             configFiles = configFiles,
                             onRestoreDefault = { showRestoreConfigConfirm = true },
-                            onImportConfig = { showHud("支持从剪贴板或本地文件导入 .conf 配置") },
-                            onOpenWifiUpload = { showHud("Wi-Fi 上传服务：在同一局域网浏览器访问本机 IP:8080") },
+                            onOpenQrScanner = { navStack.add(SubRoute.QrScanner(forConfig = true)) },
+                            onImportFromFilePicker = { configFilePicker.launch(arrayOf("*/*")) },
+                            onDownloadConfigUrl = ::downloadRemoteConfig,
+                            onOpenWifiUpload = { navStack.add(SubRoute.WifiUpload) },
                             onOpenModules = { navStack.add(SubRoute.Modules) },
                             onOpenTestRule = { navStack.add(SubRoute.TestRule) },
-                            onSelectConfigFile = { file ->
-                                configFiles = configFiles.map { it.copy(isActive = it.fileName == file.fileName) }
+                            onUseConfigFile = { file ->
+                                ConfigFileStorage.setActiveConfigName(this@MainActivity, file.fileName)
+                                reloadConfigFiles()
                                 showHud("正在使用配置：${file.fileName}")
                             },
                             onInspectConfigFile = { file -> navStack.add(SubRoute.ConfigDetail(file)) },
-                            onAddConfigUrl = { showHud("点击配置项右侧 (i) 可直接编辑纯文本或规则") }
+                            onEditPlainText = { file -> navStack.add(SubRoute.PlainTextEditor(file)) },
+                            onDeleteConfigFile = { file ->
+                                if (ConfigFileStorage.deleteConfig(this@MainActivity, file.fileName)) {
+                                    reloadConfigFiles()
+                                    showHud("已删除配置：${file.fileName}")
+                                }
+                            }
                         )
                         MainTab.DATA -> DataScreen(
                             settings = settings,
@@ -654,7 +845,6 @@ class MainActivity : ComponentActivity() {
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (isTv) {
-                        // Android TV 10-foot experience
                         TvHomeScreen(
                             connectionStatus = connectionStatus,
                             selectedNode = selectedNode,
@@ -671,8 +861,8 @@ class MainActivity : ComponentActivity() {
                         )
                     } else {
                         val isTablet = LocalConfiguration.current.screenWidthDp >= 720
-                        if (isTablet) {
-                            // Authentic iPad DLWSplitViewController: Left 360dp master (tabs) + Right detail pane
+                        val activeSub = navStack.lastOrNull()
+                        if (isTablet && activeSub !is SubRoute.QrScanner) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -701,13 +891,11 @@ class MainActivity : ComponentActivity() {
                                         .background(colors.separator)
                                 )
                                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                    val activeDetail = navStack.lastOrNull()
-                                    if (activeDetail != null) {
-                                        RenderSubRoute(activeDetail) {
+                                    if (activeSub != null) {
+                                        RenderSubRoute(activeSub) {
                                             if (navStack.isNotEmpty()) navStack.removeAt(navStack.lastIndex)
                                         }
                                     } else {
-                                        // Default tablet detail view mirrors iOS SplitView detail
                                         StatisticsScreen(
                                             trafficStats = trafficStats,
                                             connectedAtMillis = connectedAtMillis,
@@ -720,8 +908,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         } else {
-                            // Phone: 1:1 iOS UITabBarController + UINavigationController
-                            val activeSub = navStack.lastOrNull()
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -749,7 +935,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // SVProgressHUD-style floating centered status banner
+                    // SVProgressHUD-style floating banner
                     AnimatedVisibility(
                         visible = hudMessage != null,
                         enter = fadeIn(),
@@ -782,7 +968,7 @@ class MainActivity : ComponentActivity() {
                         onDismiss = { showImportDialog = false },
                         onImport = { text ->
                             showImportDialog = false
-                            importNodesFromText(text)
+                            importSmartPayload(text)
                         }
                     )
                 }
@@ -821,7 +1007,8 @@ class MainActivity : ComponentActivity() {
                         confirmButton = {
                             TextButton(onClick = {
                                 showRestoreConfigConfirm = false
-                                defaultConfRaw = AssetLoader.loadDefaultConfigRaw(this@MainActivity)
+                                ConfigFileStorage.restoreDefaultConfig(this@MainActivity)
+                                reloadConfigFiles()
                                 showHud("已恢复默认配置")
                             }) {
                                 Text("恢复", color = colors.iconTint)
