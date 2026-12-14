@@ -1,5 +1,6 @@
 package com.shadowrocket.android.ui.components
 
+import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -19,8 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -33,11 +36,11 @@ import kotlin.math.roundToInt
 
 /**
  * Pixel-accurate port of iOS DLWServerTableViewCell with:
- * - Authentic iOS Swipe-Left trailing actions: 二维码 (#FF9400), 测试 (#2473BD), 删除 (#ED402E)
- * - Long-press context menu trigger
- * - Batch editing multi-select mode
- * - Left 10dp Orange Dot (#FF9400), FlagKit 26x19 PNG, 16sp title + 10sp uppercase protocol,
- *   12sp right-aligned ping (#45995E / #CE5747), and blue (i) info button.
+ * - Authentic iOS Rubber-Band Spring Swipe-Left trailing actions: 二维码 (#FF9400), 测试 (#2473BD), 删除 (#ED402E)
+ * - Long-press context menu trigger with haptic feedback
+ * - Animated batch editing multi-select mode
+ * - Animated 10dp Orange Dot (#FF9400), FlagKit 26x19 PNG, 16sp title + 10sp uppercase protocol,
+ *   animated 12sp right-aligned ping (#45995E / #CE5747), and blue (i) info button.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -56,13 +59,17 @@ fun ServerTableRow(
 ) {
     val colors = LocalShadowrocketColors.current
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val actionWidthDp = 64.dp
     val totalActionsPx = with(density) { (actionWidthDp * 3).toPx() }
+    val maxOverDragPx = with(density) { 28.dp.toPx() }
 
     var rawOffset by remember(node.id, isEditing) { mutableFloatStateOf(0f) }
+    var isDragging by remember(node.id, isEditing) { mutableStateOf(false) }
+
     val animatedOffset by animateFloatAsState(
         targetValue = if (isEditing) 0f else rawOffset,
-        animationSpec = tween(durationMillis = 160),
+        animationSpec = if (isDragging) tween(durationMillis = 0) else IosMotion.swipeSpring(),
         label = "swipeOffset"
     )
 
@@ -103,6 +110,7 @@ fun ServerTableRow(
                     bgColor = colors.deleteRed,
                     width = actionWidthDp,
                     onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         rawOffset = 0f
                         onDelete()
                     }
@@ -120,14 +128,30 @@ fun ServerTableRow(
                 .pointerInput(node.id, isEditing) {
                     if (isEditing) return@pointerInput
                     detectHorizontalDragGestures(
+                        onDragStart = { isDragging = true },
                         onDragEnd = {
-                            rawOffset = if (rawOffset < -totalActionsPx * 0.35f) -totalActionsPx else 0f
+                            isDragging = false
+                            val shouldOpen = rawOffset < -totalActionsPx * 0.32f
+                            if (shouldOpen && rawOffset > -totalActionsPx) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            rawOffset = if (shouldOpen) -totalActionsPx else 0f
                         },
                         onDragCancel = {
-                            rawOffset = if (rawOffset < -totalActionsPx * 0.35f) -totalActionsPx else 0f
+                            isDragging = false
+                            rawOffset = if (rawOffset < -totalActionsPx * 0.32f) -totalActionsPx else 0f
                         },
                         onHorizontalDrag = { _, dragAmount ->
-                            rawOffset = (rawOffset + dragAmount).coerceIn(-totalActionsPx, 0f)
+                            val next = rawOffset + dragAmount
+                            rawOffset = when {
+                                next > 0f -> 0f
+                                next < -totalActionsPx -> {
+                                    // Authentic iOS rubber-band resistance beyond full reveal
+                                    val extra = (-totalActionsPx - next) * 0.25f
+                                    (-totalActionsPx - extra).coerceAtLeast(-totalActionsPx - maxOverDragPx)
+                                }
+                                else -> next
+                            }
                         }
                     )
                 }
@@ -136,18 +160,26 @@ fun ServerTableRow(
                         if (rawOffset < -1f) {
                             rawOffset = 0f
                         } else {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelect()
                         }
                     },
                     onLongClick = {
-                        if (!isEditing) onLongClick()
+                        if (!isEditing) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongClick()
+                        }
                     }
                 )
                 .padding(start = 5.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (isEditing) {
-                // iOS Multi-Select Circle Checkbox
+            // Animated Multi-Select Circle Checkbox in Batch Edit mode
+            AnimatedVisibility(
+                visible = isEditing,
+                enter = expandHorizontally(IosMotion.snappySpring()) + fadeIn(tween(150)),
+                exit = shrinkHorizontally(IosMotion.snappySpring()) + fadeOut(tween(120))
+            ) {
                 Box(
                     modifier = Modifier
                         .padding(start = 8.dp, end = 10.dp)
@@ -161,7 +193,11 @@ fun ServerTableRow(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isCheckedForEdit) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isCheckedForEdit,
+                        enter = scaleIn(IosMotion.bouncySpring()) + fadeIn(tween(100)),
+                        exit = scaleOut(tween(100)) + fadeOut(tween(100))
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Check,
                             contentDescription = null,
@@ -170,13 +206,19 @@ fun ServerTableRow(
                         )
                     }
                 }
-            } else {
-                // Orange selection dot (10dp circle, 5dp left offset)
+            }
+
+            if (!isEditing) {
+                // Animated Orange selection dot (10dp circle, 5dp left offset)
                 Box(
                     modifier = Modifier.width(14.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isSelected) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isSelected,
+                        enter = scaleIn(IosMotion.bouncySpring()) + fadeIn(tween(140)),
+                        exit = scaleOut(tween(140)) + fadeOut(tween(120))
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(10.dp)
@@ -220,15 +262,24 @@ fun ServerTableRow(
                     node.pingMs == -2L -> "超时"
                     else -> ""
                 }
-                if (pingText.isNotEmpty()) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = pingText,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = if (node.pingMs >= 0L) colors.pingSuccess else colors.pingTimeout,
-                        maxLines = 1
-                    )
+                AnimatedContent(
+                    targetState = pingText to (node.pingMs >= 0L),
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 3 }) togetherWith
+                            fadeOut(tween(120))
+                    },
+                    label = "pingAnim"
+                ) { (text, ok) ->
+                    if (text.isNotEmpty()) {
+                        Text(
+                            text = text,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = if (ok) colors.pingSuccess else colors.pingTimeout,
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(2.dp))

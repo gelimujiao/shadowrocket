@@ -1,5 +1,7 @@
 package com.shadowrocket.android.ui.screens
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -273,28 +275,34 @@ fun HomeScreen(
                             onUpdateClick = { onRefreshSubscriptions(subUrl) },
                             onDeleteGroup = { onDeleteSubscriptionGroup(groupName) }
                         )
-                        if (isExpanded) {
-                            groupNodes.forEach { node ->
-                                val isChecked = node.id in checkedIds
-                                IosDivider(startIndent = 58.dp)
-                                ServerTableRow(
-                                    node = node,
-                                    isSelected = selectedNode?.id == node.id,
-                                    isEditing = isEditing,
-                                    isCheckedForEdit = isChecked,
-                                    onSelect = {
-                                        if (isEditing) {
-                                            if (isChecked) checkedIds.remove(node.id) else checkedIds.add(node.id)
-                                        } else {
-                                            onSelectNode(node)
-                                        }
-                                    },
-                                    onInfoClick = { onEditNode(node) },
-                                    onDelete = { onDeleteNode(node) },
-                                    onShowQr = { onShowNodeQr(node) },
-                                    onTestSingle = { onTestSingleNode(node) },
-                                    onLongClick = { contextNode = node }
-                                )
+                        AnimatedVisibility(
+                            visible = isExpanded,
+                            enter = expandVertically(IosMotion.navSpring()) + fadeIn(tween(180)),
+                            exit = shrinkVertically(IosMotion.navSpring()) + fadeOut(tween(140))
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                groupNodes.forEach { node ->
+                                    val isChecked = node.id in checkedIds
+                                    IosDivider(startIndent = 58.dp)
+                                    ServerTableRow(
+                                        node = node,
+                                        isSelected = selectedNode?.id == node.id,
+                                        isEditing = isEditing,
+                                        isCheckedForEdit = isChecked,
+                                        onSelect = {
+                                            if (isEditing) {
+                                                if (isChecked) checkedIds.remove(node.id) else checkedIds.add(node.id)
+                                            } else {
+                                                onSelectNode(node)
+                                            }
+                                        },
+                                        onInfoClick = { onEditNode(node) },
+                                        onDelete = { onDeleteNode(node) },
+                                        onShowQr = { onShowNodeQr(node) },
+                                        onTestSingle = { onTestSingleNode(node) },
+                                        onLongClick = { contextNode = node }
+                                    )
+                                }
                             }
                         }
                     }
@@ -327,8 +335,12 @@ fun HomeScreen(
             }
         }
 
-        // Batch Edit Bottom Toolbar (when isEditing == true)
-        if (isEditing) {
+        // Batch Edit Bottom Toolbar (slides up smoothly when isEditing == true)
+        AnimatedVisibility(
+            visible = isEditing,
+            enter = slideInVertically(IosMotion.snappySpring()) { it } + fadeIn(tween(150)),
+            exit = slideOutVertically(IosMotion.snappySpring()) { it } + fadeOut(tween(130))
+        ) {
             Column(modifier = Modifier.fillMaxWidth().background(colors.tabBar)) {
                 Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(colors.tabBarBorder))
                 Row(

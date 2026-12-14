@@ -3,6 +3,7 @@ package com.shadowrocket.android.ui.components
 import android.graphics.BitmapFactory
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -10,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,8 +31,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -265,6 +270,7 @@ fun IosTabBar(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalShadowrocketColors.current
+    val haptic = LocalHapticFeedback.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -285,15 +291,35 @@ fun IosTabBar(
         ) {
             MainTab.entries.forEach { tab ->
                 val selected = tab == selectedTab
-                val tint = if (selected) colors.tabBarSelected else colors.tabBarUnselected
+                val interactionSource = remember { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val tint by animateColorAsState(
+                    targetValue = if (selected) colors.tabBarSelected else colors.tabBarUnselected,
+                    animationSpec = tween(durationMillis = 160),
+                    label = "tabTint"
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = when {
+                        isPressed -> 0.86f
+                        selected -> 1.04f
+                        else -> 1.0f
+                    },
+                    animationSpec = IosMotion.bouncySpring(),
+                    label = "tabScale"
+                )
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = interactionSource,
                             indication = null,
-                            onClick = { onSelectTab(tab) }
+                            onClick = {
+                                if (!selected) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onSelectTab(tab)
+                            }
                         ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
@@ -301,7 +327,11 @@ fun IosTabBar(
                     ShadowrocketIcon(
                         glyph = tab.iconGlyph,
                         size = 22.sp,
-                        tint = tint
+                        tint = tint,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        }
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
@@ -318,7 +348,8 @@ fun IosTabBar(
 }
 
 /**
- * Pixel-accurate iOS UISwitch (51dp x 31dp capsule, onTintColor = appButtonIconColor #2473BD).
+ * Pixel-accurate iOS UISwitch (51dp x 31dp capsule, onTintColor = appButtonIconColor #2473BD)
+ * with authentic spring physics, press-stretch thumb, and haptic feedback.
  */
 @Composable
 fun IosSwitch(
@@ -327,15 +358,24 @@ fun IosSwitch(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalShadowrocketColors.current
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
     val trackColor by animateColorAsState(
         targetValue = if (checked) colors.iconTint else colors.switchOffTrack,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = 200),
         label = "switchTrack"
     )
+    val thumbWidth by animateDpAsState(
+        targetValue = if (isPressed) 32.dp else 27.dp,
+        animationSpec = IosMotion.snappySpring(),
+        label = "switchThumbWidth"
+    )
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 20.dp else 0.dp,
-        animationSpec = tween(durationMillis = 180),
-        label = "switchThumb"
+        targetValue = if (checked) (47.dp - thumbWidth) else 0.dp,
+        animationSpec = IosMotion.snappySpring(),
+        label = "switchThumbOffset"
     )
 
     Box(
@@ -344,9 +384,12 @@ fun IosSwitch(
             .clip(RoundedCornerShape(15.5.dp))
             .background(trackColor)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null,
-                onClick = { onCheckedChange(!checked) }
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCheckedChange(!checked)
+                }
             )
             .padding(2.dp),
         contentAlignment = Alignment.CenterStart
@@ -354,9 +397,9 @@ fun IosSwitch(
         Box(
             modifier = Modifier
                 .offset(x = thumbOffset)
-                .size(27.dp)
-                .shadow(elevation = 2.dp, shape = CircleShape)
-                .clip(CircleShape)
+                .size(width = thumbWidth, height = 27.dp)
+                .shadow(elevation = 2.dp, shape = RoundedCornerShape(13.5.dp))
+                .clip(RoundedCornerShape(13.5.dp))
                 .background(Color.White)
         )
     }

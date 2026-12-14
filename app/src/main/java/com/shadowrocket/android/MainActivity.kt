@@ -14,9 +14,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -862,6 +861,9 @@ class MainActivity : ComponentActivity() {
                     } else {
                         val isTablet = LocalConfiguration.current.screenWidthDp >= 720
                         val activeSub = navStack.lastOrNull()
+                        val isModal: (SubRoute) -> Boolean = { route ->
+                            route is SubRoute.QrScanner || route is SubRoute.QrCodeShare
+                        }
                         if (isTablet && activeSub !is SubRoute.QrScanner) {
                             Row(
                                 modifier = Modifier
@@ -874,7 +876,13 @@ class MainActivity : ComponentActivity() {
                                         .fillMaxHeight()
                                 ) {
                                     Box(modifier = Modifier.weight(1f)) {
-                                        RenderMainTab(currentTab)
+                                        Crossfade(
+                                            targetState = currentTab,
+                                            animationSpec = tween(durationMillis = 150),
+                                            label = "tabletTabCrossfade"
+                                        ) { tab ->
+                                            RenderMainTab(tab)
+                                        }
                                     }
                                     IosTabBar(
                                         selectedTab = currentTab,
@@ -891,62 +899,87 @@ class MainActivity : ComponentActivity() {
                                         .background(colors.separator)
                                 )
                                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                    if (activeSub != null) {
-                                        RenderSubRoute(activeSub) {
-                                            if (navStack.isNotEmpty()) navStack.removeAt(navStack.lastIndex)
+                                    AnimatedContent(
+                                        targetState = activeSub,
+                                        transitionSpec = {
+                                            (fadeIn(tween(180)) + slideInHorizontally(tween(240, easing = IosMotion.NavEasing)) { it / 6 }) togetherWith
+                                                fadeOut(tween(140))
+                                        },
+                                        label = "tabletDetailAnim"
+                                    ) { sub ->
+                                        if (sub != null) {
+                                            RenderSubRoute(sub) {
+                                                if (navStack.isNotEmpty()) navStack.removeAt(navStack.lastIndex)
+                                            }
+                                        } else {
+                                            StatisticsScreen(
+                                                trafficStats = trafficStats,
+                                                connectedAtMillis = connectedAtMillis,
+                                                enableArchive = settings.enableStatsArchive,
+                                                onToggleArchive = { updateSettings(settings.copy(enableStatsArchive = it)) },
+                                                onResetStatistics = { VpnStateHolder.resetTraffic() },
+                                                onBack = {}
+                                            )
                                         }
-                                    } else {
-                                        StatisticsScreen(
-                                            trafficStats = trafficStats,
-                                            connectedAtMillis = connectedAtMillis,
-                                            enableArchive = settings.enableStatsArchive,
-                                            onToggleArchive = { updateSettings(settings.copy(enableStatsArchive = it)) },
-                                            onResetStatistics = { VpnStateHolder.resetTraffic() },
-                                            onBack = {}
-                                        )
                                     }
                                 }
                             }
                         } else {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(colors.tableBackground)
-                            ) {
-                                Box(modifier = Modifier.weight(1f)) {
-                                    if (activeSub != null) {
-                                        RenderSubRoute(activeSub) {
-                                            if (navStack.isNotEmpty()) navStack.removeAt(navStack.lastIndex)
+                            IosNavigationHost(
+                                stack = navStack.toList(),
+                                isModalRoute = isModal,
+                                onPop = {
+                                    if (navStack.isNotEmpty()) navStack.removeAt(navStack.lastIndex)
+                                },
+                                rootContent = {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(colors.tableBackground)
+                                    ) {
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            Crossfade(
+                                                targetState = currentTab,
+                                                animationSpec = tween(durationMillis = 150),
+                                                label = "phoneTabCrossfade"
+                                            ) { tab ->
+                                                RenderMainTab(tab)
+                                            }
                                         }
-                                    } else {
-                                        RenderMainTab(currentTab)
+                                        IosTabBar(
+                                            selectedTab = currentTab,
+                                            onSelectTab = { tab ->
+                                                currentTab = tab
+                                                navStack.clear()
+                                            }
+                                        )
                                     }
+                                },
+                                routeContent = { route, onPop ->
+                                    RenderSubRoute(route, onPop)
                                 }
-                                if (activeSub == null) {
-                                    IosTabBar(
-                                        selectedTab = currentTab,
-                                        onSelectTab = { tab ->
-                                            currentTab = tab
-                                            navStack.clear()
-                                        }
-                                    )
-                                }
-                            }
+                            )
                         }
                     }
 
-                    // SVProgressHUD-style floating banner
+                    // SVProgressHUD-style floating banner with iOS spring scale
                     AnimatedVisibility(
                         visible = hudMessage != null,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
+                        enter = fadeIn(tween(160)) + scaleIn(
+                            initialScale = 0.88f,
+                            animationSpec = IosMotion.snappySpring()
+                        ),
+                        exit = fadeOut(tween(150)) + scaleOut(
+                            targetScale = 0.92f,
+                            animationSpec = tween(150)
+                        ),
                         modifier = Modifier
                             .align(Alignment.Center)
                             .padding(horizontal = 36.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .shadow(8.dp, RoundedCornerShape(14.dp))
+                                .shadow(10.dp, RoundedCornerShape(14.dp))
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(colors.hudBackground.copy(alpha = 0.96f))
                                 .padding(horizontal = 22.dp, vertical = 14.dp)
